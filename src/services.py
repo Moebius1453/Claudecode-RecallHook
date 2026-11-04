@@ -135,13 +135,19 @@ def cmd_status(args) -> int:
 def cmd_stop(args) -> int:
     state = load_state()
     killed = 0
-    for name in SERVICES:
-        pid = state.pop(name, None)
+    failed = False
+    for name in pick(args):
+        pid = state.get(name)
         if pid and pid_running(int(pid)):
-            subprocess.run(["taskkill", "/PID", str(pid), "/F"],
-                           capture_output=True)
+            result = subprocess.run(["taskkill", "/PID", str(pid), "/F"],
+                                    capture_output=True)
+            if result.returncode != 0 and pid_running(int(pid)):
+                print(f"  {name:<6} 停止失败，保留 PID {pid}")
+                failed = True
+                continue
             print(f"  {name:<6} 已停 PID {pid}")
             killed += 1
+        state.pop(name, None)
     save_state(state)
     if args.all:
         result = subprocess.run(["taskkill", "/IM", "llama-server.exe", "/F"],
@@ -150,7 +156,7 @@ def cmd_stop(args) -> int:
         killed += 1
     if not killed:
         print("  没有本脚本起过的服务在跑")
-    return 0
+    return 1 if failed else 0
 
 
 def main() -> None:
@@ -158,10 +164,12 @@ def main() -> None:
     parser.add_argument("action", choices=("start", "stop", "status"))
     parser.add_argument("--wait", type=int, default=90, help="启动后等多久就绪")
     parser.add_argument("--only", action="append", choices=tuple(SERVICES),
-                        help="只起指定的服务（可重复）；不给就是全部")
+                        help="只启停指定服务（可重复）；不给就是全部")
     parser.add_argument("--all", action="store_true",
                         help="stop 时按进程名停掉所有 llama-server")
     args = parser.parse_args()
+    if args.all and (args.only or args.action != "stop"):
+        parser.error("--all 仅用于 stop，且不能和 --only 同用")
     sys.exit({"start": cmd_start, "stop": cmd_stop, "status": cmd_status}[args.action](args))
 
 

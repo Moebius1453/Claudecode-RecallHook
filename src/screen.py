@@ -13,6 +13,17 @@ from memlib import vector as vec
 
 ROLE_LABEL = {"user": "用户", "assistant": "助手"}
 VALID_CLASSES = ("fact", "rule", "project_state", "discard")
+CARD_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "topic": {"type": "string"},
+        "summary": {"type": "string"},
+        "why": {"type": "string"},
+        "classification": {"type": "string", "enum": list(VALID_CLASSES)},
+    },
+    "required": ["topic", "summary", "why", "classification"],
+    "additionalProperties": False,
+}
 
 PROMPT = """你在给一个长期记忆系统从对话里挑出值得长期记住的东西。
 
@@ -91,10 +102,10 @@ def evidence_text(turns: list[dict]) -> str | None:
     head = (chosen[0].get("text") or "").strip()
     if not user_turns:
         
-        return redact(head[:SNIPPET_CHARS]) or None
+        return redact(head)[:SNIPPET_CHARS] or None
     text = " ／ ".join((turn.get("text") or "").strip() for turn in chosen)
     text = text.strip(" ／").strip()
-    return redact(text[:SNIPPET_CHARS]) or redact(head[:SNIPPET_CHARS]) or None
+    return redact(text)[:SNIPPET_CHARS] or redact(head)[:SNIPPET_CHARS] or None
 
 
 def make_batches(turns: list[dict], batch_turns: int,
@@ -105,7 +116,9 @@ def make_batches(turns: list[dict], batch_turns: int,
     size = 0
     for turn in turns:
         length = len(turn["text"]) + 8
-        if current and (len(current) >= batch_turns or size + length > batch_max_chars):
+        if current and (turn["session_id"] != current[-1]["session_id"]
+                        or len(current) >= batch_turns
+                        or size + length > batch_max_chars):
             batches.append(current)
             current, size = [], 0
         current.append(turn)
@@ -117,12 +130,22 @@ def make_batches(turns: list[dict], batch_turns: int,
 
 def parse_reply(reply) -> tuple[str, dict | None, str]:
     ""
+    if reply.finish_reason == "length":
+        return "", None, "truncated:finish_reason=length"
     if not reply.ok:
-        return "", None, f"{reply.kind}:{reply.raw[:80]}"
+        return "", None, f"{reply.kind}:{llm.json_failure_reason(reply.raw)}"
     data = reply.data
-    classification = str(data.get("classification") or "").strip()
+    if not isinstance(data, dict):
+        return "", None, "malformed:payload_not_object"
+    classification = data.get("classification")
+    if not isinstance(classification, str):
+        return "", None, "分类非法:type"
+    classification = classification.strip()
     if classification not in VALID_CLASSES:
-        return "", None, f"分类非法:{classification[:40]}"
+        return "", None, "分类非法:unknown"
+    for key in ("topic", "summary", "why"):
+        if key in data and not isinstance(data[key], str):
+            return "", None, f"malformed:field_type:{key}"
     return classification, data, ""
 
 
@@ -185,7 +208,7 @@ def run(connection, config, client, *, embedder=None, limit_batches: int = 0,
 
         conversation = build_conversation(batch)
         reply = client.chat_json_reply(
-            PROMPT.format(conversation=conversation), max_tokens=600)
+            PROMPT.format(conversation=conversation), max_tokens=600, schema=CARD_SCHEMA)
         classification, card, reason = parse_reply(reply)
 
         if card is None:
@@ -204,9 +227,9 @@ def run(connection, config, client, *, embedder=None, limit_batches: int = 0,
             connection.commit()
             continue
 
-        topic = str(card.get("topic") or "").strip()[:120]
-        summary = str(card.get("summary") or "").strip()[:400]
-        why = str(card.get("why") or "").strip()[:120]
+        topic = redact(str(card.get("topic") or "").strip())[:120]
+        summary = redact(str(card.get("summary") or "").strip())[:400]
+        why = redact(str(card.get("why") or "").strip())[:120]
         if classification == "discard":
             card_id = store.add_card(
                 connection, source_session=batch[0]["session_id"],

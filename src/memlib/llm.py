@@ -16,6 +16,13 @@ class LlamaClient:
 
     def chat(self, prompt: str, *, max_tokens: int = 400, temperature: float = 0.0,
              no_think: bool = True) -> str:
+        raw, _ = self._chat_response(prompt, max_tokens=max_tokens,
+                                     temperature=temperature, no_think=no_think)
+        return raw
+
+    def _chat_response(self, prompt: str, *, max_tokens: int = 400,
+                       temperature: float = 0.0, no_think: bool = True,
+                       schema: dict | None = None) -> tuple[str, str | None]:
         content = prompt + ("\n\n" + _NO_THINK if no_think else "")
         payload = {
             "model": self.model,
@@ -23,6 +30,8 @@ class LlamaClient:
             "temperature": temperature,
             "max_tokens": max_tokens,
         }
+        if schema is not None:
+            payload["response_format"] = {"type": "json_object", "schema": schema}
         request = urllib.request.Request(
             self.endpoint.rstrip("/") + "/v1/chat/completions",
             data=json.dumps(payload).encode("utf-8"),
@@ -31,31 +40,54 @@ class LlamaClient:
         )
         with urllib.request.urlopen(request, timeout=self.timeout_s) as response:
             body = json.loads(response.read().decode("utf-8"))
-        return body["choices"][0]["message"].get("content") or ""
+        choice = body["choices"][0]
+        return choice["message"].get("content") or "", choice.get("finish_reason")
 
     def chat_json(self, prompt: str, *, max_tokens: int = 400) -> dict | None:
         ""
         return self.chat_json_reply(prompt, max_tokens=max_tokens).data
 
-    def chat_json_reply(self, prompt: str, *, max_tokens: int = 400) -> "JsonReply":
-        raw = self.chat(prompt, max_tokens=max_tokens)
+    def chat_json_reply(self, prompt: str, *, max_tokens: int = 400,
+                        schema: dict | None = None) -> "JsonReply":
+        raw, finish_reason = self._chat_response(prompt, max_tokens=max_tokens, schema=schema)
+        if finish_reason == "length":
+            return JsonReply("malformed", None, raw, finish_reason)
         data = extract_json(raw)
         if data is not None:
-            return JsonReply("ok", data, raw)
-        return JsonReply("empty" if not raw.strip() else "malformed", None, raw)
+            return JsonReply("ok", data, raw, finish_reason)
+        return JsonReply("empty" if not raw.strip() else "malformed", None, raw,
+                         finish_reason)
 
 
 @dataclass(frozen=True)
 class JsonReply:
     ""
 
-    kind: str          
+    kind: str
     data: dict | None
     raw: str
+    finish_reason: str | None = None
 
     @property
     def ok(self) -> bool:
         return self.kind == "ok"
+
+
+def json_failure_reason(text: str) -> str:
+    if not text or not text.strip():
+        return "empty"
+    fenced = re.search(r"```(?:json)?\s*(.+?)\s*```", text, re.S)
+    if fenced:
+        text = fenced.group(1)
+    start = text.find("{")
+    if start < 0:
+        return "missing_object"
+    try:
+        parsed, _ = json.JSONDecoder().raw_decode(text, start)
+    except json.JSONDecodeError as error:
+
+        return f"{error.msg}; line={error.lineno}; column={error.colno}; position={error.pos}"
+    return "non_object" if not isinstance(parsed, dict) else "unrecognized_object"
 
 
 def extract_json(text: str) -> dict | None:

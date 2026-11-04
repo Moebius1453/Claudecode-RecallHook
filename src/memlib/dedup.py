@@ -33,7 +33,7 @@ class Card:
     id: int
     topic: str
     summary: str
-    vector: object = None          
+    vector: object = None
 
     @property
     def topic_fp(self) -> frozenset[str]:
@@ -92,18 +92,29 @@ def find_duplicate(new: Card, existing: list[Card], *,
     for other in existing:
         topic_score = overlap(new_topic, other.topic_fp)
         full_score = jaccard(new_full, other.full_fp)
-        
+
         if topic_score > raw_score:
             raw_score, raw_signal = topic_score, "topic"
         if full_score > raw_score:
             raw_score, raw_signal = full_score, "full"
-        
+
         if topic_score < topic_threshold or full_score < full_threshold:
             continue
         combined = max(topic_score, full_score)
         if combined > best_score:
             best_id, best_score = other.id, combined
     return best_id, raw_score, raw_signal
+
+
+def equivalent_content(left: Card, right: Card) -> bool:
+
+    markers = ("<已抹去>", "<手机号>", "<密钥>", "<邮箱>")
+    if any(marker in text for marker in markers
+           for text in (left.topic, left.summary, right.topic, right.summary)):
+        return False
+    return (bool(left.topic.strip()) and bool(left.summary.strip())
+            and left.topic.strip() == right.topic.strip()
+            and left.summary.strip() == right.summary.strip())
 
 
 def find_duplicate_by(method: str, new: Card, existing: list[Card], *,
@@ -113,10 +124,11 @@ def find_duplicate_by(method: str, new: Card, existing: list[Card], *,
                       ) -> tuple[int | None, float, str]:
     ""
     if method == "vector" and new.vector is not None:
-        return find_duplicate_vector(new, existing, threshold=vector_threshold)
-    if method == "vector":
-        found, score, _ = find_duplicate(new, existing, topic_threshold=topic_threshold,
-                                         full_threshold=full_threshold)
-        return found, score, "ngram(fallback)"
-    return find_duplicate(new, existing, topic_threshold=topic_threshold,
-                          full_threshold=full_threshold)
+        _, score, signal = find_duplicate_vector(new, existing, threshold=vector_threshold)
+    else:
+        _, score, signal = find_duplicate(new, existing, topic_threshold=topic_threshold,
+                                           full_threshold=full_threshold)
+        if method == "vector":
+            signal = "ngram(fallback)"
+    matches = [other.id for other in existing if equivalent_content(new, other)]
+    return min(matches) if matches else None, score, signal

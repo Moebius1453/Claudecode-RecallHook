@@ -239,13 +239,14 @@ def run(connection, config: dict, client: llm.LlamaClient, *, limit: int = 0,
         reply = client.chat_json_reply(build_prompt(stem, row["description"] or ""),
                                        max_tokens=300)
         payload = reply.data
-        if not reply.ok or not isinstance((payload or {}).get("triggers"), list):
+        if not reply.ok or not isinstance(payload, dict) or not isinstance(payload.get("triggers"), list):
             
             
             stats["failed"] += 1
             stats["failed_empty" if reply.kind == "empty" else "failed_malformed"] += 1
             detail = "模型没说话（空回复）" if reply.kind == "empty" else "模型回的不是可用 JSON"
-            log(f"  [fail:{reply.kind}] {row['name']}: {detail}｜原文 {reply.raw[:60]!r}")
+            diagnostic = llm.json_failure_reason(reply.raw)
+            log(f"  [fail:{reply.kind}] {row['name']}: {detail}｜{diagnostic}")
             continue
 
         own_text = texts[file_id]

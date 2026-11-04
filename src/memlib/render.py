@@ -132,15 +132,21 @@ def pick(candidates: list[Candidate], config: dict,
     return picked
 
 
-def render(candidates: list[Candidate], config: dict,
-           connection: sqlite3.Connection) -> str:
+def render_selected(candidates: list[Candidate], config: dict,
+                    connection: sqlite3.Connection) -> tuple[str, list[Candidate]]:
     picked = pick(candidates, config, connection)
     if not picked:
-        return ""
+        return "", []
     lines = [build_header(config)]
     lines += [line for _, line in picked]
     lines.append(MARKER_CLOSE)
-    return "\n".join(lines)
+    return "\n".join(lines), [candidate for candidate, _ in picked]
+
+
+def render(candidates: list[Candidate], config: dict,
+           connection: sqlite3.Connection) -> str:
+    block, _ = render_selected(candidates, config, connection)
+    return block
 
 
 def pick_candidates(candidates: list[Candidate], config: dict,

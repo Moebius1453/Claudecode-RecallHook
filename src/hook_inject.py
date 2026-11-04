@@ -83,7 +83,7 @@ def rate_limit_ok(connection: sqlite3.Connection, session_id: str | None,
 
 def build_block(prompt: str, config: dict, connection: sqlite3.Connection,
                 *, use_embedder: bool, no_dedup: bool,
-                session_id: str | None = None, note=None) -> tuple[str, list]:
+                session_id: str | None = None, note=None) -> tuple[str, retrieve.Result, list]:
     note = note or (lambda _message: None)
     embedder = None
     if use_embedder:
@@ -99,19 +99,24 @@ def build_block(prompt: str, config: dict, connection: sqlite3.Connection,
         already = store.recently_injected(connection, window, session_id)
         candidates = [c for c in candidates if c.file_id not in already]
 
-    block = render.render(candidates, config, connection)
+    note(f"候选数 retrieved={len(result.candidates)} dedup_remaining={len(candidates)}")
+    block, selected = render.render_selected(candidates, config, connection)
+    note(f"渲染选中 selected={len(selected)}")
     if not block:
-        return "", result
+        note("终态 reason=dedup_empty" if result.candidates and not candidates
+             else "终态 reason=render_empty")
+        return "", result, []
 
     
     
     confidence = result.confidence()
     if not no_dedup and not rate_limit_ok(connection, session_id, confidence, note):
-        return "", result
+        note("终态 reason=rate_limited")
+        return "", result, []
     note(f"置信度 {confidence}")
 
     render.assert_within_budget(block, connection)
-    return block, result
+    return block, result, selected
 
 
 def emit(block: str, raw: bool) -> None:
@@ -155,21 +160,21 @@ def main() -> None:
         prompt = extract_prompt(payload, args.prompt)
         session_id = extract_session_id(payload, args.session_id)
         if len(prompt.strip()) < 2:
-            note("prompt 太短，不注入")
+            note("终态 reason=short_prompt")
             return
         if MARKER in prompt:
-            note("prompt 里已有记忆索引标记（多半是历史重放），跳过")
+            note("终态 reason=replayed_marker")
             return
 
         config = db.load_config(args.config)
         db_path = args.db or db.resolve_path(config["db"]["path"])
         if not Path(db_path).exists():
-            note(f"DB 不存在：{db_path}")
+            note("终态 reason=missing_db")
             return
 
         connection = open_readonly(Path(db_path))
         try:
-            block, result = build_block(
+            block, result, selected = build_block(
                 prompt, config, connection,
                 use_embedder=not args.no_embed, no_dedup=args.no_log,
                 session_id=session_id, note=note,
@@ -180,25 +185,26 @@ def main() -> None:
                 note("无命中，沉默（04 §5.4：沉默比注入噪声好）")
                 return
             emit(block, args.raw)
+            note(f"终态 reason=emitted output_count={len(selected)}")
         finally:
             connection.close()
 
         if not args.no_log:
-            log_injections(prompt, result, config, args, session_id)
+            log_injections(prompt, result, config, args, session_id, selected=selected)
     except Exception as error:  
-        note(f"[降级] {type(error).__name__}: {error}")
+        note(f"终态 reason=error type={type(error).__name__}")
         return
 
 
 def log_injections(prompt: str, result, config: dict, args,
-                   session_id: str | None = None) -> None:
+                   session_id: str | None = None, *, selected: list) -> None:
     ""
     try:
         db_path = args.db or db.resolve_path(config["db"]["path"])
         connection = db.connect(db_path)
         try:
             digest = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
-            for candidate in render.pick_candidates(result.candidates, config, connection):
+            for candidate in selected:
                 store.log_injection(connection, digest, candidate.file_id,
                                     candidate.source, candidate.tier,
                                     session_id=session_id,

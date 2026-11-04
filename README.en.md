@@ -17,6 +17,18 @@ It supports Chinese note indexing, retrieval across multiple strategies, context
 
 Retrieval returns file-level pointers. Claude reads the source text as needed. Transcript capture and candidate screening are separate workflows; reviewed candidates can be organized into long-term notes.
 
+## Screening and reliability updates
+
+- Screening batches respect session boundaries instead of combining unrelated sessions into one card.
+- Screening requests use a four-field JSON schema. The local generation server must support `response_format` with `type: json_object` and `schema`; rejected requests are not silently retried without constraints.
+- Responses retain `finish_reason`. Output-limit termination is not accepted as a complete result, and failure diagnostics omit response text.
+- Injection logs record the candidates actually emitted rather than selecting again from the original results.
+- Automatic duplicate links require identical, nonempty topics and summaries after trimming outer whitespace. Similarity remains diagnostic, not proof of equivalence. Paraphrases remain separate cards.
+- Existing redaction rules cover new card fields and embedding inputs; snippets are redacted before truncation. This is not comprehensive credential protection and does not sanitize raw turns, model inputs, historical data, or backups.
+- Windows service management supports `stop --only qwen` while preserving embeddings. `--all` and `--only` cannot be combined.
+
+The public `tests/` directory contains five offline synthetic tests covering JSON diagnostics, injection accounting, conservative deduplication, redaction outputs, and trigger-generation failure logs. They require no model services or personal memory files. This public version has not completed clean-environment installation, live-model end-to-end, or cross-platform acceptance testing. These tests do not establish retrieval quality or improvements to final answers.
+
 ## Requirements
 
 This README covers basic indexing of existing Markdown notes and hook integration. Model preparation, transcript capture, candidate review, and tier synchronization are not yet documented as a complete deployment flow from an empty environment. This release has not been validated in a separate clean environment.
