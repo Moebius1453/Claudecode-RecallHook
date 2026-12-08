@@ -15,15 +15,28 @@ from memlib.vector import pack
 
 
 def body_chunks(text: str, stem: str, *, max_chars: int = 300) -> list[tuple[str, str]]:
-    """提取正文前 max_chars 字作为互补向量块，不改动原 md 文件。"""
+    """提取正文按 ## 小节切块作为互补向量块，不改动原 md 文件。"""
     parts = text.split("---", 2)
     body = parts[2].strip() if len(parts) == 3 else text.strip()
     if not body:
         return []
-    snippet = body[:max_chars].strip()
-    if not snippet:
-        return []
-    return [("body_head", f"{stem.replace('-', ' ')} {snippet}".strip())]
+    prefix = stem.replace("-", " ")
+    chunks: list[tuple[str, str]] = []
+    sections: list[str] = []
+    current: list[str] = []
+    for line in body.splitlines():
+        if line.startswith("## ") and current:
+            sections.append("\n".join(current).strip())
+            current = [line]
+        else:
+            current.append(line)
+    if current:
+        sections.append("\n".join(current).strip())
+    for idx, sec in enumerate(sections):
+        snippet = sec[:max_chars].strip()
+        if snippet:
+            chunks.append((f"sec_{idx}", f"{prefix} {snippet}".strip()))
+    return chunks
 
 
 def content_hash(text: str) -> str:
