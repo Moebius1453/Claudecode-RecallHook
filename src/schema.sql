@@ -23,6 +23,14 @@ CREATE TABLE files (
     tfidf_vector BLOB
 );
 
+CREATE TABLE file_vectors (
+    id INTEGER PRIMARY KEY,
+    file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+    chunk_kind TEXT NOT NULL,
+    vector BLOB NOT NULL
+);
+CREATE INDEX idx_file_vectors_file ON file_vectors(file_id);
+
 CREATE TABLE triggers (
     file_id INTEGER NOT NULL REFERENCES files(id),
     keyword TEXT NOT NULL,
