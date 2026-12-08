@@ -9,7 +9,7 @@ It supports Chinese note indexing, retrieval across multiple strategies, context
 ## Features
 
 - Index Markdown files with YAML frontmatter while keeping the source text in files.
-- Combine trigger keywords, character n-grams, and description embeddings using reciprocal rank fusion (RRF).
+- Combine trigger keywords, character n-grams, and multi-vector retrieval (description plus `##` section-chunked body vectors) using reciprocal rank fusion (RRF), with working-directory context weighting during hook injection.
 - Fall back to TF-IDF when the embedding service is unavailable.
 - Inject budgeted file pointers and short descriptions rather than entire documents.
 - Manage tiers, triggers, deduplication, rate limits, and injection logs.

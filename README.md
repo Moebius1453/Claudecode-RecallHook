@@ -9,7 +9,7 @@
 ## 它做什么
 
 - 将带 YAML frontmatter 的 Markdown 文件建立索引，原文留在文件中。
-- 结合触发词、字符 n-gram 与描述向量检索，使用 RRF 融合排名。
+- 结合触发词、字符 n-gram 与多向量检索（描述向量 + 正文按 `##` 小节切块向量），使用 RRF 融合排名，并在 hook 注入时结合当前工作目录路径做上下文加权。
 - 嵌入服务不可用时，使用 TF-IDF 作为降级检索路线。
 - 按预算注入文件指针和简短描述，不直接注入整篇正文。
 - 提供档位、触发词、去重、限频和注入日志的维护接口。
@@ -75,7 +75,7 @@ triggers: [示例项目]
 这里记录需要跨会话保留的事实、约束与原因。
 ```
 
-支持 `metadata.type` 的 `user`、`feedback`、`project`、`reference` 分类。新文件初始档位为 `warm`。向量索引主要依据描述，不是全文分块检索；描述空缺会影响召回质量。
+支持 `metadata.type` 的 `user`、`feedback`、`project`、`reference` 分类。新文件初始档位为 `warm`。向量索引会同时提取 `description` 与正文按 `##` 小节切块的摘要段（存入 `file_vectors` 子表，取最高相似度参与排序）；`description` 清晰仍有助于摘要展示与召回质量。
 
 ## 配置 hook
 
