@@ -35,7 +35,20 @@ This README covers basic indexing of existing Markdown notes and hook integratio
 
 Basic indexing and keyword retrieval require Python 3.11 or later, plus NumPy and PyYAML from `requirements.txt`. The code uses `tomllib`, which is not included in Python 3.10.
 
-Vector retrieval requires a compatible local embedding service. The example uses `bge-small-zh-v1.5` with 512 dimensions. Candidate screening and automatic trigger generation require a separate local generation service. Model files and llama.cpp are installed separately.
+Vector retrieval requires a compatible local embedding service (via `llama-server --embeddings`). Candidate screening and automatic trigger generation require a separate local generation service. Model files and `llama.cpp` are installed separately.
+
+### Recommended Models & Deployment
+
+| Role | Model (GGUF) | Dim / Size | Device | Notes |
+|---|---|---|---|---|
+| Embedding (Primary) | `Qwen3-Embedding-0.6B-Q8_0.gguf` | 1024-dim / 0.6B | CPU (port `8765`) | Stronger semantic & colloquial recall, ~600–850 MB RAM |
+| Embedding (Lightweight) | `bge-base-zh-v1.5` or `bge-small-zh-v1.5` | 768 / 512-dim | CPU (port `8765`) | Lower memory and latency (15–30 ms) |
+| Screening (Optional) | `Qwen3-8B-IQ4_XS.gguf` | 8B | GPU (port `8080`) | Started on demand for `screen.py` only |
+
+Deployment steps (Windows):
+1. Download `llama.cpp` (`llama-server.exe`) and the GGUF models, then update paths in `src/services.py` and `config.toml` (`[embed].dim` must match the model: 1024 / 768 / 512).
+2. Start the embedding service: `python ./src/services.py start --only embed`.
+3. Build or update the index: `python ./src/index_docs.py --prune` (add `--reembed` when switching embedding models).
 
 Process management in `services.py` targets Windows. Compatible services can be started independently on other platforms, but full deployment on those platforms has not been verified.
 

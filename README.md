@@ -35,7 +35,20 @@ README 覆盖已有 Markdown 的基础索引与 hook 接入。完整的本地模
 
 基础索引和关键词召回需要 Python 3.11 或更新版本，以及 `requirements.txt` 中的 NumPy、PyYAML。代码使用 `tomllib`，因此不支持 Python 3.10。
 
-向量召回需要兼容的本地嵌入服务，示例配置为 `bge-small-zh-v1.5`，512 维。候选卡筛选和自动触发词生成需要另外的本地生成模型服务。模型文件和 llama.cpp 不随仓库分发。
+向量召回需要兼容的本地嵌入服务（通过 `llama-server --embeddings` 暴露 OpenAI 兼容接口）。候选卡筛选和自动触发词生成需要另外的本地生成模型服务。模型文件和 `llama.cpp` 不随仓库分发。
+
+### 推荐模型清单与部署
+
+| 用途 | 推荐模型（GGUF） | 维度 / 参数 | 运行位置 | 说明 |
+|---|---|---|---|---|
+| 向量嵌入（主力） | `Qwen3-Embedding-0.6B-Q8_0.gguf` | 1024 维 / 0.6B | CPU（`8765` 端口） | 语义理解与口语泛化更强，约占 600–850 MB 内存 |
+| 向量嵌入（轻量备选） | `bge-base-zh-v1.5` 或 `bge-small-zh-v1.5` | 768 / 512 维 | CPU（`8765` 端口） | 内存更省、延迟更低（15–30 ms） |
+| 候选卡筛选（可选） | `Qwen3-8B-IQ4_XS.gguf` | 8B | GPU（`8080` 端口） | 仅在跑 `screen.py` 时按需启停 |
+
+部署步骤（Windows 示例）：
+1. 下载 `llama.cpp`（含 `llama-server.exe`）与上述 GGUF 模型，将路径填入 `src/services.py` 与 `config.toml`（注意 `[embed].dim` 必须与模型维度一致：1024 / 768 / 512）。
+2. 启动嵌入服务：`python ./src/services.py start --only embed`。
+3. 重建或更新索引：`python ./src/index_docs.py --prune`（更换嵌入模型后需加 `--reembed`）。
 
 `services.py` 的进程管理针对 Windows；其他平台可自行启动兼容服务，但本项目未验证其他平台的完整部署。
 
