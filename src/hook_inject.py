@@ -15,6 +15,8 @@ import hashlib
 import json
 import sqlite3
 import sys
+import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -137,7 +139,12 @@ def build_block(
             candidates = sorted(
                 candidates,
                 key=lambda c: (
-                    0 if any(tok in c.name.lower() or tok in (c.description or "").lower() for tok in cwd_tokens) else 1,
+                    0
+                    if any(
+                        tok in c.name.lower() or tok in (c.description or "").lower()
+                        for tok in cwd_tokens
+                    )
+                    else 1,
                     -c.score,
                 ),
             )
@@ -199,7 +206,12 @@ def main() -> None:
     parser.add_argument("--verbose", action="store_true", help="诊断信息走 stderr")
     args = parser.parse_args()
 
+    start_ts = time.perf_counter()
+    reasons: list[str] = []
+
     def note(message: str) -> None:
+        if message.startswith("终态 reason="):
+            reasons.append(message.split("=", 1)[1].split()[0])
         if args.verbose:
             print(message, file=sys.stderr)
 
@@ -210,15 +222,39 @@ def main() -> None:
         cwd = payload.get("cwd") if isinstance(payload, dict) else None
         if len(prompt.strip()) < 2:
             note("终态 reason=short_prompt")
+            if not args.no_log:
+                log_hook_event(
+                    outcome="short_prompt",
+                    session_id=session_id,
+                    cwd=cwd,
+                    prompt_len=len(prompt.strip()),
+                    latency_ms=(time.perf_counter() - start_ts) * 1000,
+                )
             return
         if MARKER in prompt:
             note("终态 reason=replayed_marker")
+            if not args.no_log:
+                log_hook_event(
+                    outcome="replayed_marker",
+                    session_id=session_id,
+                    cwd=cwd,
+                    prompt_len=len(prompt.strip()),
+                    latency_ms=(time.perf_counter() - start_ts) * 1000,
+                )
             return
 
         config = db.load_config(args.config)
         db_path = args.db or db.resolve_path(config["db"]["path"])
         if not Path(db_path).exists():
             note("终态 reason=missing_db")
+            if not args.no_log:
+                log_hook_event(
+                    outcome="missing_db",
+                    session_id=session_id,
+                    cwd=cwd,
+                    prompt_len=len(prompt.strip()),
+                    latency_ms=(time.perf_counter() - start_ts) * 1000,
+                )
             return
 
         connection = open_readonly(Path(db_path))
@@ -236,6 +272,16 @@ def main() -> None:
             note(f"走过 {result.path_used}｜命中 {len(result.candidates)}｜跳过 {result.skipped}")
             if not block:
                 note("无命中，沉默（04 §5.4：沉默比注入噪声好）")
+                if not args.no_log:
+                    log_hook_event(
+                        outcome=reasons[-1] if reasons else "silent",
+                        session_id=session_id,
+                        cwd=cwd,
+                        prompt_len=len(prompt.strip()),
+                        latency_ms=(time.perf_counter() - start_ts) * 1000,
+                        result=result,
+                        selected=[],
+                    )
                 return
             emit(block, args.raw)
             note(f"终态 reason=emitted output_count={len(selected)}")
@@ -244,9 +290,71 @@ def main() -> None:
 
         if not args.no_log:
             log_injections(prompt, result, config, args, session_id, selected=selected)
+            log_hook_event(
+                outcome="emitted",
+                session_id=session_id,
+                cwd=cwd,
+                prompt_len=len(prompt.strip()),
+                latency_ms=(time.perf_counter() - start_ts) * 1000,
+                result=result,
+                selected=selected,
+            )
     except Exception as error:  # noqa: BLE001 - hook 绝不能把异常抛给 harness
         note(f"终态 reason=error type={type(error).__name__}")
+        if not args.no_log:
+            log_hook_event(
+                outcome="error",
+                detail=type(error).__name__,
+                latency_ms=(time.perf_counter() - start_ts) * 1000,
+            )
         return
+
+
+def log_hook_event(
+    *,
+    outcome: str,
+    session_id: str | None = None,
+    cwd: str | None = None,
+    prompt_len: int = 0,
+    latency_ms: float = 0.0,
+    result=None,
+    selected: list | None = None,
+    detail: str | None = None,
+) -> None:
+    """记录每次 hook 触发的完整审计事件（含未命中/去重/限频），用于统计召回率与耗时。"""
+    try:
+        log_path = db.MAIN_DIR / "logs" / "hook_events.jsonl"
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        entry = {
+            "ts": datetime.now(UTC).isoformat(timespec="seconds"),
+            "outcome": outcome,
+            "session_id": session_id,
+            "cwd": cwd,
+            "prompt_len": prompt_len,
+            "latency_ms": round(latency_ms, 1),
+        }
+        if detail:
+            entry["detail"] = detail
+        if result is not None:
+            entry["path_used"] = result.path_used
+            entry["skipped"] = list(result.skipped)
+            entry["candidates"] = [
+                {
+                    "name": c.name,
+                    "source": c.source,
+                    "score": round(float(c.score), 4),
+                    "routes": {
+                        k: round(float(v), 4) for k, v in (getattr(c, "routes", {}) or {}).items()
+                    },
+                }
+                for c in result.candidates[:5]
+            ]
+        if selected is not None:
+            entry["selected"] = [c.name for c in selected]
+        with log_path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
 
 
 def log_injections(
